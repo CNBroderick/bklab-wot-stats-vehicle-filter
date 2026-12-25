@@ -31,3 +31,4 @@
 实机验收时请检查车库可加载、三项按钮及提示、与详情页权益的一致性、等级组合、取消和重置。加载器控制台前缀为 [vehicle-filter]。
 
 
+偶游盒子按正方形显示封面。更新 preview/game.png 后运行 node preview/render.cjs 生成 700 × 700 的 wbpimg.jpg，再运行打包脚本。
