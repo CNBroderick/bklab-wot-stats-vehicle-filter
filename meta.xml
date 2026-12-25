@@ -1,0 +1,6 @@
+<root>
+  <id>bklab.wot.vehicle.filter</id>
+  <version>0.0.1</version>
+  <name>履迹 · 坦克收益筛选</name>
+  <description>在车库特殊分类中按银币加成、经验加成和战争债券收益筛选坦克。</description>
+</root>

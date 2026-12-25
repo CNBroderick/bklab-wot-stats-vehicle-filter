@@ -1,0 +1,9 @@
+{
+  "name": "bklab-wot-stats-vehicle-filter",
+  "private": true,
+  "devDependencies": {
+    "playwright": "^1.55.0",
+    "esbuild": "^0.25.0",
+    "acorn": "^8.15.0"
+  }
+}
