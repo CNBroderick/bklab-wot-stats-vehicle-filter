@@ -83,6 +83,9 @@ with zipfile.ZipFile(wbp) as archive:
     with open(OUT, 'rb') as f:
         assert archive.read(member) == f.read()
     root = ET.fromstring(archive.read('wbpinfo').decode('gb2312').split('?>')[1].encode('utf8'))
+    assert root.findtext('Summary').splitlines()[-2:] == [
+        u'更新网址：https://wot.ly.run/vehicle-filter',
+        u'源码网址：https://github.com/CNBroderick/bklab-wot-stats-vehicle-filter']
     assert root.findtext('ID') == WBP_ID and root.findtext('Version') == release['wotVersion']
     assert root.find('EscapePath/File').get('Name') == 'mods\\%s\\%s' % (release['wotVersion'], release['fileName'])
 print('WBP OK')

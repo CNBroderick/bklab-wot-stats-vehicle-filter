@@ -41,7 +41,9 @@ def package(game):
   <Version>{2}</Version>
   <Author>Broderick</Author>
   <Url><![CDATA[https://wot.ly.run/vehicle-filter]]></Url>
-  <Summary><![CDATA[在车库坦克筛选的特殊分类中，按银币加成、经验加成和战争债券收益筛选坦克。支持多选，独立使用，无需战绩助手。安装前请移走旧版筛选插件。]]></Summary>
+  <Summary><![CDATA[在车库坦克筛选的特殊分类中，按银币加成、经验加成和战争债券收益筛选坦克。支持多选，独立使用，无需战绩助手。安装前请移走旧版筛选插件。
+更新网址：https://wot.ly.run/vehicle-filter
+源码网址：https://github.com/CNBroderick/bklab-wot-stats-vehicle-filter]]></Summary>
   <EscapePath><File Name="mods\\{2}\\{3}"/></EscapePath>
   <KeepPath></KeepPath>
   <FileList></FileList>
