@@ -1,67 +1,78 @@
-const assert = require("node:assert/strict");
-const acorn = require("acorn");
-const js = require("node:fs").readFileSync(0, "utf8");
-const options={ecmaVersion:"latest",sourceType:"module"};
-const program=acorn.parse(js,options);
-const text=node=>js.slice(node.start,node.end);
-const find=(nodes,marker)=>nodes.find(node=>text(node).includes(marker));
-const functions=program.body.filter(n=>n.type==="FunctionDeclaration");
-const special=find(functions,".crystalEarning;");
-const predicate=find(functions,".bklabBenefits?.some");
-
-const toggle=functions.find(n=>text(n).includes('return"regular"===')&&text(n).includes('.field,'));
-const update=functions[functions.indexOf(toggle)-1];
-const declarations=program.body.filter(n=>n.type==="VariableDeclaration").flatMap(n=>n.declarations);
-const panel=find(declarations,".specialIds??");
-const p=text(predicate), row=text(panel);
-const get=(str,pattern)=>{assert(str.match(pattern),String(pattern)+" "+str.slice(0,100));return str.match(pattern)[1]};
-const [tip,jsx,button]=get(js,/function bklabBindings\(\)\{return \[([^\]]+)/).split(",");
-const bindings={
-    [get(p,/&&([\w$]+)\([\w$]+\)&&![\w$]+\?\.fromWotPlus/)]:()=>false,
-    [get(p,/Object\.keys\(([\w$]+)\)\)if\([\w$]+ in [\w$]+&&\(/)]:{},
-    [get(p,/ in ([\w$]+)&&!/)]:{levels:(e,t)=>!e.levels||e.levels.includes("level_"+t.level)},
-    [get(p,/([\w$]+)\([\w$]+\.role\)/)]:()=>null,
-    [tip]:x=>x,[button]:{},
-    [get(row,/^\w+=([\w$]+)\(function/)]:x=>x,
-    [get(row,/className:([\w$]+)\(/)]:()=>"",
-    [get(row,/([\w$]+)\.toggleContainer/)]:{},
-    [get(row,/\.jsx\)\(([\w$]+),\{imagePath/)]:{},
-    [get(row,/\.specialIds\?\?([\w$]+)/)]:["favorite","crystals","bonus"],
-    [get(row,/const [\w$]+=([\w$]+)\(\)/)]:()=>settings,
-    [get(row,/([\w$]+)\(\),[\w$]+=[\w$]+\.model\.bpState/)]:()=>({model:{bpState:{active:{get:()=>false}},rentVehiclesList:()=>[]}}),
-    [get(row,/([\w$]+)\(\)\?\.model/)]:()=>({model:{isCrystalEarnEnabled:{get:()=>enabled},isDailyMultipliedXpEnabled:{get:()=>true},isFreeXpReserveEnabled:{get:()=>false}}})
-};
-let settings,enabled;
-const {Pr,Lr,renderPanel}=Function(...Object.keys(bindings),`
-const ${jsx}={jsx:(tag,props)=>tag===BklabBenefitButton?tag(props):props,jsxs:(tag,p)=>p.children.flat().filter(Boolean)};
-${[special,predicate,update,toggle].map(text).join("\n")}
-var ${row};
-${js.slice(js.indexOf("function bklabBindings("))}
-return {Pr:${predicate.id.name},Lr:${toggle.id.name},renderPanel:${panel.id.name}}`)(...Object.values(bindings));
-function render(flag,custom){enabled=flag;settings={specialIds:custom};return renderPanel({});}
-const saveBody=js.split('"onSaveFilter"')[1].split('()=>{')[1].split('})),{reset:')[0];
-const save=Function(get(saveBody,/([\w$]+)\.filters\.get/),get(saveBody,/([\w$]+)\(\{filters:JSON/),saveBody);
-const controls=render(true);
-assert.deepEqual(controls.map(b=>b.special||b.children.children),["favorite","bonus","银+","经+","债+"]);
-assert.equal(render(false).length,4);
-assert.deepEqual(render(true,["crystals"]).map(b=>b.special),["crystals"]);
-const buttons=controls.slice(-3);
-assert.deepEqual(buttons.map(b=>b.tooltip.header),["银币加成","经验加成","战争债券加成"]);
-const initial={levels:["level_8"],specials:["favorite"]};
-
-for(let mask=0;mask<8;mask++){
-    const toggle=f=>buttons.reduce((v,b,i)=>mask&(1<<i)?Lr(v,b.event):v,f);
-    const filters=toggle(initial);
-    for(let bits=0;bits<8;bits++){
-        const tank={bklabCredits:!!(bits&1),bklabExperience:!!(bits&2),crystalEarning:!!(bits&4),level:8,favorite:true};
-        assert.equal(Pr(filters,tank),(bits&mask)===mask);
-        assert(!Pr(filters,{...tank,level:9}));
-        assert(!Pr(filters,{...tank,favorite:false}));
+const [js,lib,roll,entry]=require('fs').readFileSync(0,'utf8').split('\0');
+const {chromium}=require('playwright');
+(async()=>{
+ const browser=await chromium.launch({channel:'chrome'});
+ try{
+ const page=await browser.newPage();
+ page.on('console',m=>console.error(m.text().slice(0,300)));
+ const base='https://test.invalid/mono/';
+ const files={'hangar/chunks/lib.js':lib,'hangar/chunks/rolldown-runtime.js':roll,'bklab_vehicle_filter/entry.js':entry};
+ await page.route('**/*',r=>{
+   const key=r.request().url().slice(base.length);
+   return key===''?r.fulfill({contentType:'text/html',body:'<body></body>'}):
+     files[key]?r.fulfill({contentType:'text/javascript',body:files[key]}):r.abort();
+ });
+ await page.goto(base);
+ page.on('pageerror',e=>console.error(e.stack.slice(0,400)));
+ const events=await page.evaluate(async code=>{
+    const stub=new Proxy(()=>'',{get:(_,k)=>k==='then'?undefined:stub});
+    window.systemLocale=stub; window.R=stub; window.engine=stub; window.viewEnv=stub;
+    const lib=await import('./hangar/chunks/lib.js');
+    lib.mt();
+    const {React:Br,ReactDOM,jsxRuntime:ui}=window.module_externals;
+    const si=(await import('./hangar/chunks/rolldown-runtime.js')).r(lib.hi());
+    const old=si.jsx, oldMany=si.jsxs;
+    const plugin=await lib.ht(location.href+'bklab_vehicle_filter/entry.js');
+    const Empty=await plugin.init();
+    const check=(cond,msg)=>{if(!cond)throw Error(msg)};
+    check(Empty()===null && si.jsx!==old && si.jsxs!==oldMany,'module not active');
+    let state,enabled=true;
+    const settings={filters:{get:()=>state},change:event=>{state=change(state,event)}};
+    const bindings={si,Br,Wr:null,wr:'specials',Wt:x=>x,$b:()=>settings,
+       Yr:()=>({model:{bpState:{active:{get:()=>false}},rentVehiclesList:()=>[]}}),
+       Dn:()=>({model:{isCrystalEarnEnabled:{get:()=>enabled},isDailyMultipliedXpEnabled:{get:()=>true},isFreeXpReserveEnabled:{get:()=>false}}}),
+       Es:()=>'',zb:{},ia:x=>x,Lt:p=>p.path.split('.').pop(),pr:{},_r:{},ur:'unused',
+       As:{resolve:()=>({readOrEmpty:()=>''})},Ne:lib.Or,d:{},rn:{},
+       Ae:p=>si.jsx('button',{onClick:p.onClick,'aria-pressed':!!p.activated,children:p.children})};
+    const {Panel,change,save}=Function(...Object.keys(bindings),code)(...Object.values(bindings));
+    const root=ReactDOM.createRoot(document.body.appendChild(document.createElement('div')));
+    async function render(){
+        await new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>reject(Error('Panel render timeout')),3000);
+            root.render(si.jsx('div',{ref:el=>{if(el){clearTimeout(timer);resolve()}},children:si.jsx(Panel,{})}));
+        });
+        check(si.jsx===old,'toggle capture did not release jsx');
+        return Array.from(document.querySelectorAll('button'));
     }
-    assert.deepEqual(toggle(filters),initial);
-    save({filters:{get:()=>filters},searchName:{get:()=>"59"}},payload=>{
-        assert.deepEqual(JSON.parse(payload.filters),{...initial,specials:mask&4?["favorite","crystals"]:["favorite"],text_search:["59"]});
-    });
-}
-
-
+    const result=[];
+    for(let mask=0;mask<8;mask++){
+        state={levels:['level_8'],specials:['favorite'],bklabReady:[]};
+        let buttons=await render();
+        check(buttons.map(x=>x.textContent).join(',').endsWith('银+,经+,债+')&&!buttons.some(x=>x.textContent==='crystals'),document.body.innerText);
+        const click=()=>buttons.slice(-3).forEach((b,i)=>{if(mask&(1<<i))b.click()});
+        click();
+        buttons=await render();
+        buttons.slice(-3).forEach((b,i)=>check(b.ariaPressed===String(!!(mask&(1<<i))),'activation'));
+        save({filters:settings.filters,searchName:{get:()=>'59'}},e=>result.push(e));
+        click();
+        check(!state.bklabBenefits && state.specials.join()==='favorite','clear');
+    }
+    enabled=false;
+    check(!(await render()).some(b=>b.textContent==='债+'),'disabled bonds');
+    enabled=true;
+    await plugin.destroy();
+    check(si.jsx===old&&si.jsxs===oldMany,'restore');
+    check((await render()).some(b=>b.textContent==='crystals'),'native fallback');
+    root.unmount();
+    return result;
+ },[
+    js.slice(js.indexOf('function Mr('),js.indexOf('function Dr(')),
+    js.slice(js.indexOf('function Gb('),js.indexOf('function Kb(')),
+    'var '+js.slice(js.indexOf('fr=["bonus"'),js.indexOf(',vr=',js.indexOf('fr=["bonus"')))+';',
+    'var '+js.slice(js.indexOf('Hb=Wt('),js.indexOf('function Wb(')),
+    'var '+js.slice(js.indexOf('Xb=Wt('),js.indexOf('function Qb(')),
+    'return {Panel:Xb,change:Lr,save:(t,s)=>{'+js.split('"onSaveFilter"')[1].split('()=>{')[1].split('})),{reset:')[0]+'}}'
+ ].join('\n'));
+ process.stdout.write(JSON.stringify(events));
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

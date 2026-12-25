@@ -1,91 +1,150 @@
 # -*- coding: utf-8 -*-
-import logging
-import imp
-import itertools
-import marshal
-import subprocess
+from __future__ import print_function
 import sys
-import types
+import os
+import imp
+import marshal
 import zipfile
-from build import BUNDLE, OUT, MODULE, HTML, read_resource
+import types
+import json
+import subprocess
+from itertools import product
+
+NAME = 'mod_bklab_filter_native'
+
+def module(name):
+    parent, _, child = name.rpartition('.')
+    if name not in sys.modules:
+        mod = sys.modules[name] = types.ModuleType(name)
+        mod.__path__ = []
+        if parent:
+            setattr(module(parent), child, mod)
+    return sys.modules[name]
 
 
-class Presenter(object):
-    def _toModelItem(self, vehicle):
-        return {'id': 1}
-
-
-class Vehicle(object):
+class Stub(object):
     pass
 
 
-with zipfile.ZipFile(OUT) as package:
-    assert package.testzip() is None
-    assert all(i.compress_type == zipfile.ZIP_STORED for i in package.infolist())
-    data = package.read('res/scripts/client/gui/mods/' + MODULE + '.pyc')
+def methods(package, filename, classname):
+    # Load only named pure criteria methods; never import or run a game module.
+    data = package.read('scripts/client/gui/'+filename+'.pyc')
     assert data[:4] == imp.get_magic()
-    assert 'res/' + BUNDLE not in package.namelist()
-    html = package.read('res/' + HTML)
-    loader = package.read('res/' + HTML.replace('main.html', 'bklab-vehicle-filter.js'))
-    assert 'bklab-vehicle-filter.js' in html and 'bundle.js' not in html
-    source = read_resource(sys.argv[1], BUNDLE)
-    proc = subprocess.Popen(['node', 'compatibility.cjs'], stdin=subprocess.PIPE)
-    proc.communicate(loader + '\0' + source)
-    assert proc.returncode == 0
-    proc = subprocess.Popen(['node', 'runtime.cjs'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    js = proc.communicate(html + '\0' + loader + '\0' + source)[0]
-    assert proc.returncode == 0 and len(js) > len(source)
-path = 'gui.impl.lobby.common.presenters.vehicles_info_presenter'
-for i in range(1,len(path.split('.'))+1):
-    name = '.'.join(path.split('.')[:i])
-    sys.modules[name] = types.ModuleType(name)
-    sys.modules[name].__path__ = []
-sys.modules[path].VehiclesInfoPresenter = Presenter
-logging.basicConfig()
-scope = {}
-exec marshal.loads(data[8:]) in scope
-scope['init']()
-v = Vehicle()
-for flags in itertools.product([False, True], repeat=3):
-    v.isPremium, v.isOnlyForEpicBattles, v.isSpecial = flags
-    assert Presenter()._toModelItem(v) == {'id': 1, 'bklabCredits': flags == (True, False, False),
-        'bklabExperience': flags[:2] == (True, False)}
-
-assert Presenter()._toModelItem(Vehicle()) == {'id': 1}
-assert Presenter()._toModelItem(vehicle=v)['bklabExperience'] is False
-del Presenter._toModelItem
-scope['init']()
-assert not hasattr(Presenter, '_toModelItem')
-
-for cmd in (['node', '--input-type=module', '--check'], ['node', 'test.cjs']):
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    proc.communicate(js)
-    assert proc.returncode == 0
-print('OK')
+    cls = next(c for c in marshal.loads(data[8:]).co_consts
+               if getattr(c,'co_name',None)==classname)
+    return {c.co_name:c for c in cls.co_consts if isinstance(c,types.CodeType)}
 
 
+def test(code,game,events,verify=None):
+    lab = module(NAME)
+    exec code in lab.__dict__
+    r=module('gui.shared.utils.requesters.ItemsRequester')
+    with zipfile.ZipFile(os.path.join(game,'res','packages','scripts.pkg')) as pkg:
+        for name, names in [('RequestCriteria',['__init__','__call__','getConditions']),
+                            ('PredicateCondition',['__call__'])]:
+            funcs=methods(pkg,'shared/utils/requesters/ItemsRequester',name)
+            props={k:types.FunctionType(funcs[k],{'True':True,'False':False}) for k in names}
+            if name=='PredicateCondition':
+                props['__init__']=lambda self,p:setattr(self,'predicate',p)
+            setattr(r,name,type(name,(object,),props))
+        funcs=methods(pkg,'impl/lobby/hangar/base/vehicles_filter_component','VehiclesFilterComponent')
+        update=types.FunctionType(funcs['_setCriteria'],{'set':set,'viewkeys':lambda d:d.viewkeys()})
+        create=types.FunctionType(funcs['__createVehiclesDict'],{})
+        provider=methods(pkg,'impl/lobby/hangar/presenters/vehicle_filters_presenter','VehicleFiltersDataProvider')
+        assert '_onShown' in methods(pkg,'impl/lobby/hangar/random/random_hangar','RandomHangar')
+    rows={}
+    for i,values in enumerate(product([False,True],repeat=4)):
+        v=rows[i]=Stub()
+        v.isPremium,v.isSpecial,v.isOnlyForEpicBattles,v.isEarnCrystals=values
+    class Inventory(object):
+        _setCriteria=update
+        _VehiclesFilterComponent__createVehiclesDict=create
+        criteria=property(lambda self:self._VehiclesFilterComponent__criteria)
+        _vehicles={}
+        def onDiff(self,changed):
+            self.changed=changed
+    inv=Inventory()
+    inv._itemsCache=Stub()
+    inv._itemsCache.items=Stub()
+    inv._itemsCache.items.getVehicles=lambda cond:{i:v for i,v in rows.items() if cond(v)}
+    original=r.PredicateCondition(lambda v:True)
+    inv._setCriteria(r.RequestCriteria(original))
+    class Hangar(object):
+        _RandomHangar__randomInvVehicleFilter=inv
+        def __init__(self,carousel):
+            self._RandomHangar__carouselFilter=carousel
+        def _onLoading(self):pass
+        def _finalize(self):pass
 
+    class Carousel(object):
+        def __init__(self): self.reset()
+        def reset(self): self.values={}
+        def clear(self,save=False): self.reset()
+        def update(self,data,save=False): self.values.update(data)
+        def save(self): self.saved=dict(self.values)
+        def getFilters(self): return self.values
 
+    class Model(object):
+        def transaction(self):return self
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def setFilters(self,value):self.data=json.loads(value)
+        def getNationsOrder(self):return self
+        def clear(self):pass
 
-from packaging_wbp import WBP_ID, VERSION, artifact
-import json
-import xml.etree.ElementTree as ET
-
-with open('dist/latest.json','rb') as f:
-    release = json.load(f)
-wbp = 'dist/' + release['wbp']['fileName']
-assert release['version'] == VERSION and artifact(wbp) == release['wbp']
-assert all(release[k] == v for k,v in artifact(OUT).items())
-with zipfile.ZipFile(wbp) as archive:
-    member = 'Files/' + release['fileName']
-    assert sorted(archive.namelist()) == [member, 'wbpimg.jpg', 'wbpinfo']
-    assert archive.testzip() is None and archive.read('wbpimg.jpg').startswith(b'\xff\xd8')
-    with open(OUT, 'rb') as f:
-        assert archive.read(member) == f.read()
-    root = ET.fromstring(archive.read('wbpinfo').decode('gb2312').split('?>')[1].encode('utf8'))
-    assert root.findtext('Summary').splitlines()[-2:] == [
-        u'更新网址：https://wot.ly.run/vehicle-filter',
-        u'源码网址：https://github.com/CNBroderick/bklab-wot-stats-vehicle-filter']
-    assert root.findtext('ID') == WBP_ID and root.findtext('Version') == release['wotVersion']
-    assert root.find('EscapePath/File').get('Name') == 'mods\\%s\\%s' % (release['wotVersion'], release['fileName'])
-print('WBP OK')
+    class Provider(object):
+        def __init__(self,carousel):
+            self.viewModel=Model()
+            self._VehicleFiltersDataProvider__filter=carousel
+            self._VehicleFiltersDataProvider__mapping={'specials':['favorite','crystals'],
+                'levels':['level_8'],'text_search':['searchNameVehicle']}
+    section=Stub()
+    section.TEXTSEARCH=Stub()
+    section.TEXTSEARCH.value='text_search'
+    keys=Stub()
+    keys.SEARCH_NAME_VEHICLE='searchNameVehicle'
+    context={'json':json,'GUI_NATIONS':[],'FILTER_KEYS':keys,'FilterSection':section,
+             'True':True,'False':False}
+    for key in ('__onSaveFilter','__updateModel','__convertSection','__convertToModel','__onResetFilter'):
+        setattr(Provider,'_VehicleFiltersDataProvider'+key,types.FunctionType(provider[key],context))
+    module('gui.impl.lobby.hangar.random.random_hangar').RandomHangar=Hangar
+    module('gui.impl.lobby.hangar.presenters.vehicle_filters_presenter').VehicleFiltersDataProvider=Provider
+    lab.init()
+    lab.init()
+    if verify:
+        verify(lab)
+    else:
+        assert len(lab._INSTALLED)==6
+    carousel=Carousel()
+    h=Hangar(carousel)
+    p=Provider(carousel)
+    other=Provider(Carousel())
+    h._onLoading()
+    assert other._VehicleFiltersDataProvider__convertToModel({})=={}
+    assert p._VehicleFiltersDataProvider__convertToModel({})=={'bklabReady':[]}
+    carousel.values['crystals']=True
+    p._VehicleFiltersDataProvider__updateModel()
+    assert len(inv._vehicles)==8
+    assert len(events)==8
+    for mask,event in enumerate(events):
+        p._VehicleFiltersDataProvider__onSaveFilter(event)
+        assert p.viewModel.data==json.loads(event['filters'])
+        expected={'favorite':True,'level_8':True,'searchNameVehicle':'59'}
+        if mask&4: expected['crystals']=True
+        assert carousel.saved==expected
+        assert len(inv.criteria.getConditions())==1+bool(mask)
+        assert p._VehicleFiltersDataProvider__convertToModel({})=={'bklabReady':[]}
+        for i,v in rows.items():
+            assert (i in inv._vehicles)==((not mask&1 or i in (8,9)) and
+                   (not mask&2 or i in (8,9,12,13)) and (not mask&4 or i%2==1))
+    extra=r.PredicateCondition(lambda v:not v.isPremium)
+    inv._setCriteria(r.RequestCriteria(*(inv.criteria.getConditions()+(extra,))))
+    assert not inv._vehicles
+    p._VehicleFiltersDataProvider__onResetFilter()
+    assert len(inv._vehicles)==8 and inv.criteria.getConditions()==(original,extra)
+    assert p.viewModel.data=={'bklabReady':[]}
+    h._finalize()
+    assert not lab._SESSIONS
+    lab.fini()
+    assert not lab._INSTALLED
+    print('128 cases via actual onSaveFilter, conversion, inventory, reset and isolation OK')
