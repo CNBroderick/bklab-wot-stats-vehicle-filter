@@ -4,7 +4,7 @@ import glob, imp, json, marshal, os, subprocess, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import test as panel
-from packaging_wbp import OUT, package, write_entry
+from packaging_wbp import OUT, VERSION, package, write_entry
 BUNDLE = 'gui/gameface/_dist/production/mono/hangar/main/bundle.js'
 def read_resource(game, path):
     import glob
@@ -53,7 +53,9 @@ def check(code, game, events):
 if __name__ == '__main__':
     assert sys.version_info[:2] == (2,7)
     game = sys.argv[1]
-    code = compile(read(HERE,'mod_bklab_vehicle_filter.py'),panel.NAME+'.py','exec')
+    source = read(HERE,'mod_bklab_vehicle_filter.py')
+    assert ("_VERSION = '%s'" % VERSION) in source
+    code = compile(source,panel.NAME+'.py','exec')
     pyc = imp.get_magic()+'\0'*4+marshal.dumps(code)
     url = next(x for x in code.co_consts if isinstance(x,str) and x.startswith('coui://'))
     entry = read(HERE,'entry.js')

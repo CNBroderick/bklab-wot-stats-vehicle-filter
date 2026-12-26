@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -57,6 +58,7 @@ def package(game):
         write_entry(out,'wbpinfo',xml.replace('\n','\r\n').encode('gb2312'))
     manifest = artifact(OUT)
     manifest.update(version=VERSION,wotVersion=client,wbp=artifact(path),
+                    builtAt=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(os.path.getmtime(OUT))),
                     repoUrl='https://github.com/CNBroderick/bklab-wot-stats-vehicle-filter')
     with open('dist/latest.json','wb') as f:
         json.dump(manifest,f,indent=2,sort_keys=True)

@@ -35,6 +35,80 @@ def methods(package, filename, classname):
     return {c.co_name:c for c in cls.co_consts if isinstance(c,types.CodeType)}
 
 
+def test_updates(lab, bw, player, pending):
+    import time
+    import threading
+    notifications, urls, calls = [], [], []
+    class Handler(object):
+        def handleAction(self, model, typeID, entityID, actionName):
+            return 'forwarded'
+    module('notification.actions_handlers').NotificationsActionsHandlers=Handler
+    msg=module('gui').SystemMessages=Stub()
+    msg.SM_TYPE=Stub()
+    msg.SM_TYPE.Information=1
+    msg.pushMessage=lambda text, type:notifications.append(text)
+    bw.wg_openWebBrowser=urls.append
+    client='2.4.2.2'
+    with open('version.xml','wb') as out:
+        out.write('<version.xml><version> v.2.4.2.2 #1019 </version></version.xml>')
+    def manifest(v):
+        return dict(wotVersion=client,version=v,downloadUrl=lab.download_url(v))
+    for bad in [None,{},manifest('0.0.3'),manifest('0.0.2'),manifest('0.0.4-rc'),
+                dict(manifest('0.0.4'),wotVersion='2.4.9.9'),
+                dict(manifest('0.0.4'),downloadUrl='https://example.com/invalid')]:
+        assert lab.available(bad,client) is None
+    def fake():
+        calls.append(threading.current_thread())
+        return manifest('0.0.10')
+    lab.fetch_release=fake
+    state,carousel=Stub(),Stub()
+    lab._SESSIONS[id(carousel)]=state
+    def run():
+        lab.schedule_update(state,carousel)
+        while pending:
+            pending.pop(0)()
+            time.sleep(.01)
+    run()
+    assert calls and calls[0]!=threading.current_thread()
+    assert len(notifications)==1 and notifications[0].count('event:benefits:')==3
+    run()
+    lab._CHECKED.clear()
+    run()
+    assert len(calls)==len(notifications)==1
+    action=lambda key: Handler().handleAction(None,1,2,key)
+    assert action('bklab:update_mod')=='forwarded'
+    action('benefits:download:0.0.9')
+    assert not urls
+    action('benefits:history:0.0.10')
+    action('benefits:download:0.0.10')
+    assert urls==['https://wot.ly.run/vehicle-filter-changelog','https://wot.ly.run/vehicle-filter']
+    action('benefits:ignore:0.0.10')
+    for worker in threading.enumerate():
+        if worker.name=='BenefitUpdate':
+            worker.join(2)
+    uid=str(player.databaseID)
+    assert lab.check_release(uid,'day2') is None
+    assert lab.check_release('22','day2')=='0.0.10'
+    assert len(calls)==2
+    lab.fetch_release=lambda:manifest('0.0.11')
+    assert lab.check_release(uid,'day3')=='0.0.11'
+    def offline():
+        calls.append(None)
+        raise IOError('test failure')
+    lab.fetch_release=offline
+    lab._CHECKED.clear()
+    run()
+    assert len(notifications)==2 and len(calls)==3
+    lab._CHECKED.clear()
+    run()
+    assert len(calls)==3
+    lab.schedule_update(state,carousel)
+    del lab._SESSIONS[id(carousel)]
+    pending.pop(0)()
+    assert not pending
+    print('daily check, client/version/URL validation, buttons, ignore, offline and cleanup OK')
+
+
 def test(code,game,events,verify=None):
     lab = module(NAME)
     exec code in lab.__dict__
@@ -145,6 +219,58 @@ def test(code,game,events,verify=None):
     assert p.viewModel.data=={'bklabReady':[]}
     h._finalize()
     assert not lab._SESSIONS
+    import tempfile, shutil
+    bw=module('BigWorld')
+    player=Stub()
+    player.databaseID=11
+    bw.player=lambda:player
+    pending=[]
+    bw.callback=lambda delay,cb:pending.append(cb)
+    def flush():
+        lab._TASKS.join()
+        while pending:
+            pending.pop(0)()
+    here=os.getcwd()
+    temp=tempfile.mkdtemp()
+    try:
+        os.chdir(temp)
+        schedule=lab.schedule_update
+        lab.schedule_update=lambda *args:None
+        inv._setCriteria(r.RequestCriteria(original))
+        h._onLoading()
+        flush()
+        p._VehicleFiltersDataProvider__onSaveFilter(events[7])
+        h._finalize()
+        flush()
+        for uid,cold,expected in [(11,False,7),(12,False,0),(11,True,7),(11,True,0)]:
+            if cold:lab._CACHE.clear()
+            player.databaseID=uid
+            carousel=Carousel()
+            h=Hangar(carousel)
+            p=Provider(carousel)
+            h._onLoading()
+            p._VehicleFiltersDataProvider__updateModel()
+            flush()
+            assert bool(p.viewModel.data.get('bklabBenefits'))==bool(expected)
+            assert ('crystals' in p.viewModel.data.get('specials',[]))==bool(expected)
+            assert len(inv._vehicles)==(1 if expected else 16)
+            if cold and expected:p._VehicleFiltersDataProvider__onResetFilter()
+            h._finalize()
+            flush()
+            assert inv.criteria.getConditions()==(original,)
+        lab._CACHE.clear()
+        h._onLoading()
+        p._VehicleFiltersDataProvider__onSaveFilter(events[1])
+        flush()
+        assert p.viewModel.data['bklabBenefits']==['credits']
+        assert len(inv._vehicles)==2
+        h._finalize()
+        print('return, restart, reset, delayed reads and account isolation OK')
+        lab.schedule_update=schedule
+        test_updates(lab,bw,player,pending)
+    finally:
+        os.chdir(here)
+        shutil.rmtree(temp)
     lab.fini()
     assert not lab._INSTALLED
     print('128 cases via actual onSaveFilter, conversion, inventory, reset and isolation OK')
